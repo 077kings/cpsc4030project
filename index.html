@@ -1,7 +1,18 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cell tracking comparison</title><script src="https://d3js.org/d3.v7.min.js"></script><link rel="stylesheet" href="style.css"></head><body>
-<main><header><p class="eyebrow">CELL TRACKING / MODEL EVALUATION</p><h1>How well do models follow cells?</h1><p>Compare predicted cell-to-cell links with observed ground truth across cell lines, fields, and movement distances.</p></header>
-<section class="controls" aria-label="Comparison filters"><label>Cell line<select id="line"></select></label><label>Field<select id="field"></select></label><label>Observed movement<select id="movement"><option value="all">All distances</option><option value="slow">Under 10 pixels</option><option value="medium">10–30 pixels</option><option value="fast">30 pixels and above</option></select></label><label>Measure<select id="metric"><option value="recall">Recall</option><option value="precision">Precision</option><option value="f1">F1 score</option></select></label></section>
-<section class="panel"><div class="panel-head"><div><p class="eyebrow">MODEL COMPARISON</p><h2 id="chart-title">Link recall</h2><p id="description"></p></div><div class="sample" id="sample"></div></div><div id="chart" role="img" aria-label="Model accuracy bar chart"></div><p class="note" id="status" aria-live="polite">Loading data…</p></section>
-<section class="panel"><p class="eyebrow">THE DETAILS</p><h2>Scores by model</h2><div class="table-wrap"><table><thead><tr><th>Model</th><th>Correct links</th><th>Missed GT links</th><th>Incorrect links</th><th>Recall</th><th>Precision</th><th>F1</th></tr></thead><tbody id="results"></tbody></table></div></section>
-<section class="method"><h2>How to read this</h2><p>Each ground-truth link connects a cell to its observed successor in the next frame. A prediction is correct when its source, target, and frames match. Recall is the share of observed links recovered; precision is the share of predicted links that are correct; F1 balances the two.</p><p>Only ordinary one-to-one ground-truth transitions with a target and a displacement are scored. Predictions are restricted to those same ground-truth source cells and frames, so division, entry, exit, and unlabelled sources are excluded. Distance filters use the observed displacement in pixels. Only fields with predictions from all three models are shown.</p><p>Run a local server (for example, <code>python3 -m http.server</code>) to load the CSV files.</p></section></main><script src="comparison.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cell tracking explorer</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="comparison-data.js"></script><script defer src="comparison.js"></script>
+</head>
+<body><main>
+<header><h1>Cell tracking explorer</h1><p>Compare three tracking models against ground truth across every field with model outputs.</p></header>
+<div class="controls"><label>Cell line<select id="line"></select></label>
+<label>Link measure<select id="metric"><option value="recall">Recall</option><option value="precision">Precision</option><option value="f1">F1 score</option></select></label></div>
+<section><h2>Tracking by movement distance</h2><p id="definition"></p>
+<div class="scale"><span>0%</span><i></i><span>100%</span></div><div id="maps"></div></section>
+<section class="panel" id="detail" aria-live="polite"><h2 id="selection"></h2><p id="counts"></p>
+<label>Example transition<select id="example"></select></label><div id="drawing"></div><p id="caption"></p></section>
+<section class="panel"><h2>Cell division counts</h2><p>GT counts annotated parents with two daughters. Each model count is the number of source cells linked to exactly two targets in the next frame. Similar counts can come from different cells.</p><div id="division"></div></section>
+</main></body></html>

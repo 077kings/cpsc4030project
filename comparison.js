@@ -1,47 +1,114 @@
-const fields = {HEK293T:[2,5,8], 'MDA-MB-231':[1,2,3], MCF10A:[102,103,104], U87:[1,2,4]};
-const models = ['LAP','LineageMapper','Trackastra'];
-const $ = id => document.getElementById(id);
-let data, request = 0;
-function options(select, values) { select.replaceChildren(...values.map(v => new Option(v, v))); }
-options($('line'), Object.keys(fields));
-function setFields(){ options($('field'), fields[$('line').value].map(n => `FLD_${n}`)); load(); }
-$('line').addEventListener('change', setFields);
-$('field').addEventListener('change', load);
-$('movement').addEventListener('change', render);
-$('metric').addEventListener('change', render);
-async function load(){
- const token = ++request, line = $('line').value, field = $('field').value;
- $('status').textContent = 'Loading data…'; data = null; $('chart').replaceChildren(); $('results').replaceChildren(); $('sample').textContent = '';
- const paths = [`data/GT/${line}/GT_${field}.csv`, `data/LAP/${line}/${field}/lap_assignments_${field}.csv`, `data/LineageMapper/${line}/${field}/lineagemapper_links.csv`, `data/Trackastra/${line}/${field}/trackastra_links_ilp.csv`];
- try { const files = await Promise.all(paths.map(p => d3.csv(p))); if(token !== request) return; data = files; render(); }
- catch(e){ if(token === request) $('status').textContent = 'Could not load the data. Start a local web server and check that the CSV files are available.'; }
+const el = id => document.getElementById(id);
+const models = ['LAP', 'LineageMapper', 'Trackastra'];
+const ranges = ['All movements', 'Under 10 px', '10 to <30 px', '30 px and above'];
+const definitions = {
+  recall: 'Share of observed links recovered.',
+  precision: 'Share of predicted links that match ground truth.',
+  f1: 'Harmonic mean of link precision and recall.'
+};
+let field = '103', model = 'Trackastra', bin = 3;
+
+function score(group, metric) {
+  const denominator = {recall: group.total, precision: group.predicted, f1: group.total + group.predicted}[metric];
+  return denominator ? group.correct * (metric === 'f1' ? 2 : 1) / denominator : null;
 }
-function key(a,b,c,d){ return [a,b,c,d].map(x => String(x).trim().replace(/\.0+$/, '')).join('|'); }
-function render(){
- if(!data) return;
- const movement = $('movement').value, metric = $('metric').value;
- const gt = new Set(), sources = new Set();
- for(const r of data[0]){
-  const distance = Number(r.DISPLACEMENT);
-  if(r.cell_lifecycle !== 'normal' || !r.target_spot_id || !r.DISPLACEMENT || !Number.isFinite(distance)) continue;
-  if(movement === 'slow' && distance >= 10 || movement === 'medium' && (distance < 10 || distance >= 30) || movement === 'fast' && distance < 30) continue;
-  sources.add(key(r.frame_t,r.frame_t_plus_1,r.cell_id,''));
-  gt.add(key(r.frame_t,r.frame_t_plus_1,r.cell_id,r.target_spot_id));
- }
- const scores = models.map((name,i) => {
-  const predicted = new Set();
-  for(const r of data[i+1]) if(sources.has(key(r.frame_start,r.frame_end,r.source_cell_id,''))) predicted.add(key(r.frame_start,r.frame_end,r.source_cell_id,r.target_spot_id));
-  let correct = 0; for(const k of predicted) if(gt.has(k)) correct++;
-  const recall = gt.size ? correct/gt.size : null, precision = predicted.size ? correct/predicted.size : null;
-  const f1 = recall === null || precision === null ? null : (recall+precision ? 2*recall*precision/(recall+precision) : 0);
-  return {name,correct,missed:gt.size-correct,incorrect:predicted.size-correct,recall,precision,f1};
- });
- const percent = x => x === null ? '—' : `${(100*x).toFixed(1)}%`;
- const labels = {recall:['Link recall','Share of observed links recovered by each model.'],precision:['Link precision','Share of scored predicted links that match ground truth.'],f1:['Link F1 score','Balance between precision and recall.']};
- $('chart-title').textContent = labels[metric][0]; $('description').textContent = labels[metric][1];
- $('sample').innerHTML = `<strong>${gt.size.toLocaleString()}</strong>observed links`;
- $('chart').replaceChildren(...scores.map(s => { const row = document.createElement('div'); row.className='bar-row'; const label=document.createElement('span'); label.textContent=s.name; const track=document.createElement('div'); track.className='track'; const bar=document.createElement('div'); bar.className='bar'; bar.style.width=`${(s[metric] || 0)*100}%`; track.append(bar); const value=document.createElement('span'); value.textContent=percent(s[metric]); row.append(label,track,value); return row; }));
- $('results').replaceChildren(...scores.map(s => { const row=document.createElement('tr'); [s.name,s.correct.toLocaleString(),s.missed.toLocaleString(),s.incorrect.toLocaleString(),percent(s.recall),percent(s.precision),percent(s.f1)].forEach(v => {const td=document.createElement('td');td.textContent=v;row.append(td)});return row; }));
- $('status').textContent = gt.size ? 'Bars use a fixed 0–100% scale. Higher is better.' : 'No eligible ground-truth links match this selection.';
+
+function table(headings) {
+  const node = document.createElement('table');
+  const row = node.createTHead().insertRow();
+  for (const heading of headings) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = heading;
+    row.append(th);
+  }
+  node.createTBody();
+  return node;
 }
-setFields();
+
+function render() {
+  const fields = benchmark[el('line').value];
+  const metric = el('metric').value;
+  el('definition').textContent = definitions[metric] + ' Scored on ordinary one-to-one GT transitions. Select a score to inspect its links.';
+  el('maps').replaceChildren();
+  ranges.forEach((range, index) => {
+    const card = document.createElement('article');
+    const title = document.createElement('h3');
+    title.textContent = range;
+    const grid = table(['Field', ...models]);
+    for (const [id, record] of Object.entries(fields)) {
+      const row = grid.tBodies[0].insertRow();
+      row.insertCell().textContent = id;
+      for (const name of models) {
+        const group = record.models[name].bins[index];
+        const value = score(group, metric);
+        const button = document.createElement('button');
+        button.textContent = value === null ? '—' : (100 * value).toFixed(1) + '%';
+        button.title = id + ' · ' + name + ' · ' + range + ' · ' + group.total + ' observed links';
+        button.setAttribute('aria-label', button.title + ' · ' + button.textContent);
+        button.setAttribute('aria-pressed', field === id && model === name && bin === index);
+        if (value !== null) {
+          button.style.background = 'hsl(169 42% ' + (96 - value * 68) + '%)';
+          button.style.color = value > .66 ? 'white' : '#102e29';
+        }
+        button.onclick = () => {
+          field = id; model = name; bin = index;
+          render();
+          el('detail').scrollIntoView({block:'nearest'});
+          el('example').focus({preventScroll:true});
+        };
+        row.insertCell().append(button);
+      }
+    }
+    card.append(title, grid);
+    el('maps').append(card);
+  });
+  const splits = table(['Field', 'GT', ...models]);
+  for (const [id, record] of Object.entries(fields)) {
+    const row = splits.tBodies[0].insertRow();
+    for (const value of [id, record.divisions, ...models.map(name => record.models[name].splits)]) row.insertCell().textContent = value;
+  }
+  el('division').replaceChildren(splits);
+  const group = fields[field].models[model].bins[bin];
+  el('selection').textContent = model + ' · Field ' + field + ' · ' + ranges[bin];
+  el('counts').textContent = group.correct + ' of ' + group.total + ' GT links recovered. ' +
+    (group.predicted - group.correct) + ' incorrect predicted links. ' + group.missing + ' sources with no prediction.';
+  const outcomes = ['Different target', 'No prediction', 'Match + extra link', 'Exact match'].filter(key => group.examples[key]);
+  el('example').replaceChildren(...outcomes.map(key => new Option(key, key)));
+  draw();
+}
+
+function draw() {
+  const group = benchmark[el('line').value][field].models[model].bins[bin];
+  const ex = group.examples[el('example').value];
+  if (!ex) {
+    el('drawing').replaceChildren();
+    el('caption').textContent = 'No observed transitions in this range.';
+    return;
+  }
+  const points = [ex.source, ex.target, ...ex.predictions.filter(p => p[1] !== null)];
+  const xs = points.map(p => p[1]), ys = points.map(p => p[2]);
+  const xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys), ymax = Math.max(...ys);
+  const scale = Math.min(330 / Math.max(1, xmax-xmin), 110 / Math.max(1, ymax-ymin));
+  const x = p => 200 + (p[1] - (xmin+xmax)/2) * scale;
+  const y = p => 80 + (p[2] - (ymin+ymax)/2) * scale;
+  const path = (p, stroke, dash) => '<line x1="'+x(ex.source)+'" y1="'+y(ex.source)+'" x2="'+x(p)+'" y2="'+y(p)+'" stroke="'+stroke+'" stroke-width="3" stroke-dasharray="'+dash+'"/>';
+  const circle = (p, radius, fill, stroke) => '<circle cx="'+x(p)+'" cy="'+y(p)+'" r="'+radius+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width="3"/>';
+  let marks = path(ex.target, '#148078', 'none') + circle(ex.target, 7, 'white', '#148078');
+  for (const p of ex.predictions.filter(p => p[1] !== null)) marks += path(p, '#a34916', '5 5') + circle(p, 3, '#a34916', '#a34916');
+  marks += circle(ex.source, 4, '#162f39', '#162f39');
+  el('drawing').innerHTML = '<svg role="img" aria-label="Local cell transition in image coordinates" viewBox="0 0 400 160">'+marks+'</svg>';
+  const predicted = ex.predictions.map(p => p[0] + (p[1] === null ? ' (position unavailable)' : '')).join(', ') || 'none';
+  const distance = Math.hypot(ex.target[1]-ex.source[1], ex.target[2]-ex.source[2]);
+  el('caption').textContent = 'Frames '+ex.frame+' → '+(ex.frame+1)+'. Source '+ex.source[0]+' (black) moved '+distance.toFixed(1)+' px to GT '+ex.target[0]+' (teal ring). Predicted target(s) '+predicted+' (orange when present).';
+}
+
+el('line').replaceChildren(...Object.keys(benchmark).map(name => new Option(name, name)));
+el('line').value = 'MCF10A';
+el('line').onchange = () => {
+  field = Object.keys(benchmark[el('line').value])[0];
+  render();
+};
+el('metric').onchange = render;
+el('example').onchange = draw;
+render();
