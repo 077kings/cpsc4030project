@@ -10,9 +10,19 @@
 <header><h1>Cell tracking explorer</h1><p>Compare three tracking models against ground truth across every field with model outputs.</p></header>
 <div class="controls"><label>Cell line<select id="line"></select></label>
 <label>Link measure<select id="metric"><option value="recall">Recall</option><option value="precision">Precision</option><option value="f1">F1 score</option></select></label></div>
-<section><h2>Tracking by movement distance</h2><p id="definition"></p>
+<section><h2>Overall tracking performance</h2><p id="definition"></p>
 <div class="scale"><span>0%</span><i></i><span>100%</span></div><div id="maps"></div></section>
-<section class="panel" id="detail" aria-live="polite"><h2 id="selection"></h2><p id="counts"></p>
-<label>Example transition<select id="example"></select></label><div id="drawing"></div><p id="caption"></p></section>
+<section class="panel" id="detail" aria-live="polite"><h2 id="selection" tabindex="-1"></h2><p id="counts"></p>
+<p>Each mark compares one predicted movement with its observed distance. The diagonal means equal distance. Stronger color means the predicted endpoint landed farther from the observed cell, even if the distances match.</p>
+<div class="plot-controls"><fieldset id="layers"><legend>Models</legend></fieldset><label>Connections<select id="connections"><option value="errors" selected>Errors and missing links</option><option value="all">All connections</option></select></label></div>
+<div class="plot-legend">● Matched target &nbsp; ▲ Wrong target &nbsp; ◆ Extra link &nbsp; × No link<br>Error saturation runs from muted (0 px) to vivid (30 px or more). Missing links have no endpoint error.</div>
+<div class="zoom-controls" role="group" aria-label="Displacement graph zoom">
+<button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+<output id="zoom-level" aria-label="Zoom level">1×</output>
+<button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+<button type="button" id="zoom-reset">Reset view</button>
+<span id="zoom-help">Scroll over the plot to zoom. Drag to pan, or focus the graph and use the arrow keys.</span>
+</div>
+<canvas tabindex="0" aria-describedby="zoom-help" id="displacement" width="920" height="430" role="img" aria-label="Observed versus predicted movement distance in pixels"></canvas><p id="coverage"></p></section>
 <section class="panel"><h2>Cell division counts</h2><p>GT counts annotated parents with two daughters. Each model count is the number of source cells linked to exactly two targets in the next frame. Similar counts can come from different cells.</p><div id="division"></div></section>
 </main></body></html>

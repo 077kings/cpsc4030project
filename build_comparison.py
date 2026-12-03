@@ -1,6 +1,7 @@
 """Rebuild the static dashboard data with python3 build_comparison.py."""
 import csv
 import json
+from math import hypot
 from collections import defaultdict
 from pathlib import Path
 
@@ -14,17 +15,22 @@ def read(path):
         return list(csv.DictReader(stream))
 
 
-def point(row):
-    return [int(row["cell_id"]), float(row["position_x_t"]), float(row["position_y_t"])]
-
-
-def assess(rows, path):
+def load_links(path):
     links = defaultdict(set)
     for row in read(path):
         key = int(row["frame_start"]), int(row["frame_end"]), int(row["source_cell_id"])
         links[key].add(int(row["target_spot_id"]))
-    points = {(int(r["frame_t"]), int(r["cell_id"])): point(r) for r in rows}
-    bins = [dict(total=0, correct=0, predicted=0, missing=0, examples={}) for _ in range(4)]
+    return links
+
+
+def assess_field(rows, files):
+    links = {model: load_links(path) for model, [path] in zip(MODELS, files)}
+    scores = {}
+    for model, edges in links.items():
+        splits = sum(len(v) == 2 for (a, b, _), v in edges.items() if b == a + 1)
+        scores[model] = dict(total=0, correct=0, predicted=0, splits=splits)
+    points = {(int(r["frame_t"]), int(r["cell_id"])): (float(r["position_x_t"]), float(r["position_y_t"])) for r in rows}
+    observations = []
     for r in rows:
         if r["cell_lifecycle"] != "normal" or r["FUTURE_STATUS"] != "ok" or not r["DISPLACEMENT"]:
             continue
@@ -32,22 +38,29 @@ def assess(rows, path):
         if end != start + 1:
             continue
         target = int(r["target_spot_id"])
-        distance = float(r["DISPLACEMENT"])
-        predictions = sorted(links.get((start, end, source), ()))
-        hit = target in predictions
-        outcome = ("No prediction" if not predictions else "Different target" if not hit
-                   else "Match + extra link" if len(predictions) > 1 else "Exact match")
-        for group in (bins[0], bins[1 if distance < 10 else 2 if distance < 30 else 3]):
-            group["total"] += 1
-            group["correct"] += hit
-            group["predicted"] += len(predictions)
-            group["missing"] += not predictions
-            if outcome not in group["examples"]:
-                group["examples"][outcome] = dict(frame=start, source=point(r),
-                    target=[target, float(r["position_x_t_plus_1"]), float(r["position_y_t_plus_1"])],
-                    predictions=[points.get((end, p), [p, None, None]) for p in predictions])
-    splits = sum(len(v) == 2 for (a, b, _), v in links.items() if b == a + 1)
-    return dict(bins=bins, splits=splits)
+        key = start, end, source
+        predictions = {model: edges.get(key, set()) for model, edges in links.items()}
+        origin = points[start, source]
+        observed = float(r["position_x_t_plus_1"]), float(r["position_y_t_plus_1"])
+        # Each endpoint stores predicted distance, spatial error, and connection type.
+        # A missing list means the model made no link for this source.
+        model_links = []
+        for model, targets in predictions.items():
+            scores[model]["total"] += 1
+            scores[model]["correct"] += target in targets
+            scores[model]["predicted"] += len(targets)
+            endpoints = []
+            for predicted in sorted(targets):
+                kind = "match" if predicted == target else "extra" if target in targets else "wrong"
+                position = points.get((end, predicted))
+                distance = error = None
+                if position:
+                    distance = round(hypot(position[0]-origin[0], position[1]-origin[1]), 2)
+                    error = round(hypot(position[0]-observed[0], position[1]-observed[1]), 2)
+                endpoints.append([distance, error, kind])
+            model_links.append(endpoints)
+        observations.append([round(hypot(observed[0]-origin[0], observed[1]-origin[1]), 2), *model_links])
+    return dict(models=scores, observations=observations)
 
 
 def build():
@@ -60,8 +73,7 @@ def build():
         rows = read(path)
         divisions = sum(r["cell_lifecycle"] == "division_parent" and
                         len(r["DAUGHTER_IDS"].split(";")) == 2 for r in rows)
-        result.setdefault(line, {})[int(field[4:])] = dict(divisions=divisions,
-            models={model: assess(rows, file) for model, [file] in zip(MODELS, files)})
+        result.setdefault(line, {})[int(field[4:])] = dict(divisions=divisions, **assess_field(rows, files))
     (ROOT / "comparison-data.js").write_text("const benchmark = " + json.dumps(result, separators=(",", ":")) + ";\n")
 
 
